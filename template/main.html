@@ -125,10 +125,40 @@
     var ydoc = new Y.Doc();
     var ytext = ydoc.getText('quill');
 
+    // The server snapshot and a peer's sync_step2 both contain the document,
+    // but as different Yjs items - applying both would duplicate the content.
+    // So the snapshot is only applied when no peer is connected to sync with.
+    var pendingState = null;
+    var initialStateApplied = false;
+
+    function applyInitialState() {
+      if(initialStateApplied || pendingState === null || pendingState === "") {
+        return;
+      }
+      initialStateApplied = true;
+      try {
+        var content = JSON.parse(pendingState);
+        var err = validateDelta(content);
+        if(err !== null) {
+          alert(err);
+          return;
+        }
+        ytext.applyDelta(content.ops);
+      } catch (e) {
+        console.log(e);
+      }
+      pendingState = null;
+    }
+
     var applyingLocal = false;
+    var snapshotChanged = false;
+    var lastChange = 0;
+    var lastSnapshot = 0;
 
     // Local edits go into the CRDT and are broadcast as updates
     quill.on('text-change', function(delta, oldContents, source) {
+      snapshotChanged = true;
+      lastChange = Date.now();
       if(source === 'user') {
         applyingLocal = true;
         ytext.applyDelta(delta.ops);
@@ -165,23 +195,14 @@
     ws.onmessage = function(event){
       var data = JSON.parse(event.data);
       if(data.Comm === "state") {
-        try {
-          if(data.Data != "") {
-            var content = JSON.parse(data.Data)
-            var err = validateDelta(content);
-            if(err !== null) {
-              alert(err);
-              return;
-            }
-            ytext.applyDelta(content.ops);
-          }
-        } catch (e) {
-          console.log(e);
-        }
+        pendingState = data.Data;
       }
       if(data.Comm === "number_user") {
         try {
           document.getElementById("user").value = data.Data;
+          if(data.Data === "1") {
+            applyInitialState();
+          }
         } catch (e) {
           console.log(e);
         }
@@ -199,6 +220,8 @@
       if(data.Comm === "sync_step2" || data.Comm === "update") {
         try {
           Y.applyUpdate(ydoc, b64decode(data.Data), 'remote');
+          initialStateApplied = true;
+          pendingState = null;
         } catch (e) {
           console.log(e);
         }
@@ -295,6 +318,36 @@
       document.getElementById("uploadDelta").addEventListener("change", function(){
         enableUpload();
       });
+
+    function sendSnapshot() {
+      if(ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({"Comm": "snapshot", "Data": JSON.stringify(quill.getContents())}));
+        snapshotChanged = false;
+        lastSnapshot = Date.now();
+      }
+    }
+
+    // Keep the server-side in-memory state current, but send the full
+    // document only after the user stopped typing for a short moment;
+    // even while typing continuously, a snapshot is forced at the latest
+    // after a few seconds. The server writes it to the data safe on its
+    // backup tick and on shutdown.
+    setInterval(function(){
+      if(!snapshotChanged) {
+        return;
+      }
+      var now = Date.now();
+      if(now - lastChange >= {{.SyncTime}} || now - lastSnapshot >= 5 * {{.SyncTime}}) {
+        sendSnapshot();
+      }
+    }, {{.SyncTime}});
+
+    // Best effort: send the final state when the tab is closed
+    window.addEventListener("beforeunload", function(){
+      if(snapshotChanged) {
+        sendSnapshot();
+      }
+    });
   </script>
 </body>
 

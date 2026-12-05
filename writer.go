@@ -121,21 +121,28 @@ func (w *writer) CanBeDeleted() bool {
 	return len(w.connections) == 0
 }
 
-func (w *writer) Delete() error {
-	// Ask connected clients for their current state, so the saved
-	// document is up to date even if the backup tick did not run yet.
+// saveCurrent asks the connected clients for their current state and
+// stores it via the data safe. Clients also send snapshots periodically,
+// so w.current is usually up to date even if no client is connected.
+func (w *writer) saveCurrent() error {
 	w.push(command{Comm: commandSnapshotRequest}, "")
 	time.Sleep(time.Duration(config.SyncSeconds) * time.Second)
-
-	w.cancel()
 
 	w.currentL.Lock()
 	current := w.current
 	w.currentL.Unlock()
 
+	return ds.SaveWriter(w.Key, current)
+}
+
+func (w *writer) Delete() error {
+	err := w.saveCurrent()
+
+	w.cancel()
+
 	log.Println(w.Key, "done")
 
-	return ds.SaveWriter(w.Key, current)
+	return err
 }
 
 func (w *writer) push(data command, sender string) {
@@ -175,13 +182,11 @@ func writerWorker(conn *websocket.Conn, key string, w *writer) {
 			// Yjs updates are idempotent, so broadcasting them is safe.
 			w.push(c, key)
 		case commandSnapshot:
+			// Keep the in-memory state current; it is written to the
+			// data safe on the backup tick and on Delete.
 			w.currentL.Lock()
 			w.current = c.Data
 			w.currentL.Unlock()
-			err := ds.SaveWriter(w.Key, c.Data)
-			if err != nil {
-				log.Println(w.Key, "can not save snapshot:", err)
-			}
 		default:
 			log.Println(w.Key, key, "unknown control:", c.Comm)
 		}
@@ -194,21 +199,8 @@ func (w *writer) backupWorker() {
 		select {
 		case <-t.C:
 			log.Println(w.Key, "starting backup")
-			w.l.Lock()
-			empty := len(w.connections) == 0
-			w.l.Unlock()
-			if empty {
-				w.currentL.Lock()
-				current := w.current
-				w.currentL.Unlock()
-				err := ds.SaveWriter(w.Key, current)
-				if err != nil {
-					log.Println(w.Key, "can not backup data:", err)
-				}
-			} else {
-				// Ask the clients for the current document state; the reply
-				// is stored via the snapshot handler in writerWorker.
-				w.push(command{Comm: commandSnapshotRequest}, "")
+			if err := w.saveCurrent(); err != nil {
+				log.Println(w.Key, "can not backup data:", err)
 			}
 		case <-w.ctx.Done():
 			t.Stop()
