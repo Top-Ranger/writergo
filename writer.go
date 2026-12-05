@@ -26,12 +26,13 @@ import (
 )
 
 const (
-	commandInitialGet  = "current_state"
-	commandInitialSend = "state"
-	commandNumberUser  = "number_user"
-	commandAskWrite    = "write"
-	commandGetWrite    = "can_write"
-	commandStopWrite   = "can_not_write"
+	commandInitialSend     = "state"
+	commandNumberUser      = "number_user"
+	commandSyncStep1       = "sync_step1"
+	commandSyncStep2       = "sync_step2"
+	commandUpdate          = "update"
+	commandSnapshotRequest = "snapshot_request"
+	commandSnapshot        = "snapshot"
 )
 
 type writer struct {
@@ -45,10 +46,6 @@ type writer struct {
 
 	currentL sync.Mutex
 	current  string
-
-	active string
-
-	changeActiveLock sync.Mutex
 }
 
 type command struct {
@@ -125,13 +122,20 @@ func (w *writer) CanBeDeleted() bool {
 }
 
 func (w *writer) Delete() error {
-	w.l.Lock()
-	defer w.l.Unlock()
+	// Ask connected clients for their current state, so the saved
+	// document is up to date even if the backup tick did not run yet.
+	w.push(command{Comm: commandSnapshotRequest}, "")
+	time.Sleep(time.Duration(config.SyncSeconds) * time.Second)
+
+	w.cancel()
+
+	w.currentL.Lock()
+	current := w.current
+	w.currentL.Unlock()
 
 	log.Println(w.Key, "done")
 
-	w.cancel()
-	return ds.SaveWriter(w.Key, w.current)
+	return ds.SaveWriter(w.Key, current)
 }
 
 func (w *writer) push(data command, sender string) {
@@ -152,40 +156,6 @@ func (w *writer) push(data command, sender string) {
 	}()
 }
 
-func (w *writer) changeActive(key string) {
-	go func() {
-		w.changeActiveLock.Lock()
-		defer w.changeActiveLock.Unlock()
-
-		w.l.Lock()
-		conn := w.connections[w.active]
-		if conn != nil {
-			c := command{Comm: commandStopWrite}
-			err := conn.WriteJSON(&c)
-			if err != nil {
-				w.Remove(key)
-			}
-		}
-		w.l.Unlock()
-
-		time.Sleep(time.Duration(config.SyncSeconds) * time.Second)
-
-		w.l.Lock()
-		defer w.l.Unlock()
-
-		w.active = key
-		conn = w.connections[key]
-		if conn != nil {
-			c := command{Comm: commandGetWrite}
-			err := conn.WriteJSON(&c)
-			if err != nil {
-				w.Remove(key)
-			}
-		}
-		log.Println(w.Key, key, "active")
-	}()
-}
-
 func writerWorker(conn *websocket.Conn, key string, w *writer) {
 	for {
 		time.Sleep(10 * time.Millisecond)
@@ -200,20 +170,18 @@ func writerWorker(conn *websocket.Conn, key string, w *writer) {
 			return
 		}
 		switch c.Comm {
-		case commandInitialSend:
-			w.l.Lock()
-			currentActive := w.active
-			w.l.Unlock()
-			if currentActive != key {
-				w.Remove(key)
-				return
-			}
+		case commandSyncStep1, commandSyncStep2, commandUpdate:
+			// Relay CRDT sync messages to all other clients.
+			// Yjs updates are idempotent, so broadcasting them is safe.
+			w.push(c, key)
+		case commandSnapshot:
 			w.currentL.Lock()
 			w.current = c.Data
 			w.currentL.Unlock()
-			w.push(c, key)
-		case commandAskWrite:
-			w.changeActive(key)
+			err := ds.SaveWriter(w.Key, c.Data)
+			if err != nil {
+				log.Println(w.Key, "can not save snapshot:", err)
+			}
 		default:
 			log.Println(w.Key, key, "unknown control:", c.Comm)
 		}
@@ -226,13 +194,21 @@ func (w *writer) backupWorker() {
 		select {
 		case <-t.C:
 			log.Println(w.Key, "starting backup")
-			w.currentL.Lock()
-			current := w.current
-			w.currentL.Unlock()
-
-			err := ds.SaveWriter(w.Key, current)
-			if err != nil {
-				log.Println(w.Key, "can not backup data:", err)
+			w.l.Lock()
+			empty := len(w.connections) == 0
+			w.l.Unlock()
+			if empty {
+				w.currentL.Lock()
+				current := w.current
+				w.currentL.Unlock()
+				err := ds.SaveWriter(w.Key, current)
+				if err != nil {
+					log.Println(w.Key, "can not backup data:", err)
+				}
+			} else {
+				// Ask the clients for the current document state; the reply
+				// is stored via the snapshot handler in writerWorker.
+				w.push(command{Comm: commandSnapshotRequest}, "")
 			}
 		case <-w.ctx.Done():
 			t.Stop()
