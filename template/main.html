@@ -17,7 +17,8 @@
   <script src="{{.ServerPath}}/js/quill.min.js"></script>
   <script src="{{.ServerPath}}/js/image-resize.min.js"></script>
   <script src="{{.ServerPath}}/js/QuillDeltaToHtmlConverter.bundle.js"></script>
-  <link rel="icon" type="image/vnd.microsoft.icon" href="{{.ServerPath}}/static/favicon.ico">
+  <script src="{{.ServerPath}}/js/yjs.js"></script>
+  <link rel="icon" type="image/vnd.microsoft.com" href="{{.ServerPath}}/static/favicon.ico">
   <link rel="icon" type="image/svg+xml" href="{{.ServerPath}}/static/Logo.svg" sizes="any">
 </head>
 
@@ -30,17 +31,15 @@
 
   <div class="message">
       <p>{{if .PermanentSave}}<strong>{{.Translation.Save}}</strong>{{else}}{{.Translation.NoSave}}{{end}}</p>
-      <p>{{.Translation.OneUser}}</p>
   </div>
 
   <div id="app">
       <p>{{.Translation.ConnectedUser}}: <input id="user" type="text" readonly></p>
       <h1 class="offline">{{.Translation.ConnectionLost}}{{if not .PermanentSave}} {{.Translation.ConnectionLostNotPermanentlySavedBrackets}}{{end}}.</h1>
-      <p><button id="active_top">{{.Translation.ButtonActive}}</button></p>
       <div id="editor"></div>
       <h1 class="offline">{{.Translation.ConnectionLost}}{{if not .PermanentSave}} {{.Translation.ConnectionLostNotPermanentlySavedBrackets}}{{end}}.</h1>
-      <p><button id="active">{{.Translation.ButtonActive}}</button> <button id="downloadHTML">{{.Translation.ButtonDownloadHTML}}</button> <button id="downloadDelta">{{.Translation.ButtonDownloadDelta}}</button></p>
-      <p><input type="file" id="uploadDelta" disabled/> <button id="uploadDeltaButton" disabled>{{.Translation.ButtonUploadDelta}}</button></p>
+      <p><button id="downloadHTML">{{.Translation.ButtonDownloadHTML}}</button> <button id="downloadDelta">{{.Translation.ButtonDownloadDelta}}</button></p>
+      <p><input type="file" id="uploadDelta"/> <button id="uploadDeltaButton" disabled>{{.Translation.ButtonUploadDelta}}</button></p>
   </div>
 
   <footer>
@@ -50,15 +49,22 @@
   </footer>
 
   <script>
-    function setActive(b) {
-      if(b) {
-        document.getElementById("active_top").removeAttribute("disabled");
-        document.getElementById("active").removeAttribute("disabled");
-      } else {
-        document.getElementById("active_top").disabled = true;
-        document.getElementById("active").disabled = true;
+    function b64encode(u8) {
+      var s = '';
+      for(var i = 0; i < u8.length; i++) {
+        s += String.fromCharCode(u8[i]);
       }
+      return btoa(s);
     }
+    function b64decode(b) {
+      var s = atob(b);
+      var u8 = new Uint8Array(s.length);
+      for(var i = 0; i < s.length; i++) {
+        u8[i] = s.charCodeAt(i);
+      }
+      return u8;
+    }
+
     function validateDelta(delta) {
       if(!delta.ops) {
         return 'ops missing'
@@ -115,22 +121,29 @@
         }
       }
     });
-    quill.disable();
-    
-    var active = false;
-    var changed = false;
 
-    // Ensure it is not cached that these elements are enabled
-    document.getElementById("uploadDeltaButton").disabled = true;
-    document.getElementById("uploadDelta").disabled = true;
+    var ydoc = new Y.Doc();
+    var ytext = ydoc.getText('quill');
 
-    function enableUpload() {
-      if(!active || document.getElementById("uploadDelta").files.length === 0) {
-          document.getElementById("uploadDeltaButton").disabled = true;
-        } else {
-          document.getElementById("uploadDeltaButton").removeAttribute("disabled");
-        }
-    }
+    var applyingLocal = false;
+
+    // Local edits go into the CRDT and are broadcast as updates
+    quill.on('text-change', function(delta, oldContents, source) {
+      if(source === 'user') {
+        applyingLocal = true;
+        ytext.applyDelta(delta.ops);
+        applyingLocal = false;
+      }
+    });
+
+    // Remote updates are applied to the editor; local changes already
+    // are in the editor, so they must not be applied again
+    ytext.observe(function(event) {
+      if(applyingLocal) {
+        return;
+      }
+      quill.updateContents(event.delta, 'api');
+    });
 
     var hostname = window.location.hostname;
     var path = window.location.pathname;
@@ -141,32 +154,29 @@
     ws.onclose = function () {
       setOffline(true);
       document.getElementById("user").value = "";
-      setActive(false);
-      quill.disable();
     };
 
     ws.onopen = function() {
       setOffline(false);
+      // Sync handshake: ask the other clients for everything we are missing
+      ws.send(JSON.stringify({"Comm": "sync_step1", "Data": b64encode(Y.encodeStateVector(ydoc))}));
     };
 
     ws.onmessage = function(event){
       var data = JSON.parse(event.data);
       if(data.Comm === "state") {
         try {
-          if(!active && data.Data != "") {
+          if(data.Data != "") {
             var content = JSON.parse(data.Data)
             var err = validateDelta(content);
             if(err !== null) {
               alert(err);
-              ws.close(4000, err.substring(0, 50))
               return;
             }
-            quill.setContents(content);
-            changed = false;
+            ytext.applyDelta(content.ops);
           }
         } catch (e) {
           console.log(e);
-          ws.close(4000, e.toString().substring(0, 40));
         }
       }
       if(data.Comm === "number_user") {
@@ -174,37 +184,39 @@
           document.getElementById("user").value = data.Data;
         } catch (e) {
           console.log(e);
-          ws.close(4000, e.toString().substring(0, 40));
         }
       }
-      if(data.Comm === "can_not_write") {
+      if(data.Comm === "sync_step1") {
+        // Answer with the updates the requester is missing; for a fresh
+        // client (empty state vector) this is the whole document
         try {
-          changed = true;
-          quill.disable()
-          pushState();
-          active = false;
-          setActive(true);
-          document.getElementById("uploadDeltaButton").disabled = true;
-          document.getElementById("uploadDelta").disabled = true;
+          var update = Y.encodeStateAsUpdate(ydoc, b64decode(data.Data));
+          ws.send(JSON.stringify({"Comm": "sync_step2", "Data": b64encode(update)}));
         } catch (e) {
           console.log(e);
-          ws.close(4000, e.toString().substring(0, 40));
         }
       }
-      if(data.Comm === "can_write") {
+      if(data.Comm === "sync_step2" || data.Comm === "update") {
         try {
-          quill.enable()
-          active = true;
-          changed = true;
-          document.getElementById("uploadDelta").removeAttribute("disabled");
-          enableUpload();
-          pushState();
+          Y.applyUpdate(ydoc, b64decode(data.Data), 'remote');
         } catch (e) {
           console.log(e);
-          ws.close(4000, e.toString().substring(0, 40));
+        }
+      }
+      if(data.Comm === "snapshot_request") {
+        try {
+          ws.send(JSON.stringify({"Comm": "snapshot", "Data": JSON.stringify(quill.getContents())}));
+        } catch (e) {
+          console.log(e);
         }
       }
     };
+
+    ydoc.on('update', function(update, origin) {
+      if(origin !== 'remote' && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({"Comm": "update", "Data": b64encode(update)}));
+      }
+    });
 
     {{if not .PermanentSave}}
     window.onbeforeunload = function(e) {
@@ -215,32 +227,16 @@
     };
     {{end}}
 
-    function pushState() {
-      if(active && changed) {
-        ws.send(JSON.stringify({"Comm": "state", "Data": JSON.stringify(quill.getContents())}));
-        changed = false;
-      }
+    function enableUpload() {
+      if(document.getElementById("uploadDelta").files.length === 0) {
+          document.getElementById("uploadDeltaButton").disabled = true;
+        } else {
+          document.getElementById("uploadDeltaButton").removeAttribute("disabled");
+        }
     }
 
-    quill.on('text-change', function(e){
-      changed = true;
-    });
-
-    var activeButtonListener = function(){
-      setActive(false);
-      try{
-        ws.send(JSON.stringify({"Comm": "write"}));
-      } catch (e) {
-        console.log(e);
-        ws.close(4000, e.toString().substring(0, 40));
-      }
-    };
-
-    document.getElementById("active").addEventListener("click", activeButtonListener);
-    document.getElementById("active_top").addEventListener("click", activeButtonListener);
-
       var downloadLink = document.createElement('a');
-      
+
       document.getElementById("downloadHTML").addEventListener("click", function(){
         var delta = quill.getContents();
         var converter = new window.QuillDeltaToHtmlConverter(delta.ops, {});
@@ -264,9 +260,6 @@
       });
 
       document.getElementById("uploadDeltaButton").addEventListener("click", function(){
-        if(!active) {
-          return;
-        }
         if(document.getElementById("uploadDelta").files.length === 0) {
           return;
         }
@@ -286,16 +279,12 @@
             alert(err);
             return;
           }
-          if(!active) {
-            return;
-          }
-          quill.setContents(delta);
-          changed = true;
+          ytext.applyDelta(delta.ops);
 	      });
 
         reader.addEventListener('error', function() {
 	        alert('Error');
-	      });
+      });
 
         reader.readAsText(file);
 
@@ -306,8 +295,6 @@
       document.getElementById("uploadDelta").addEventListener("change", function(){
         enableUpload();
       });
-
-    setInterval(pushState, {{.SyncTime}});
   </script>
 </body>
 

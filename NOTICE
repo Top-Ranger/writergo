@@ -37,3 +37,4 @@ WriterGo! is bundeled with highlight.js (https://highlightjs.org/), which is lic
 WriterGo! is bundeled with the KaTeX (https://katex.org/), which is licenced under the MIT License.
 WriterGo! is bundeled with the KaTeX fonts, which are licenced under the SIL Open Font License, Version 1.1.
 WriterGo! is bundeled with quill-delta-to-html (https://github.com/nozer/quill-delta-to-html), which are licenced under the MIT License.
+WriterGo! is bundeled with Yjs (https://yjs.dev/), which is licenced under the MIT License. Yjs is used for realtime collaboration (multiple users can edit the same document at the same time); a prebundled build is served from js/yjs.js, the license is in licences/yjs.LICENSE.
