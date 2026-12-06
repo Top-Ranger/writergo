@@ -25,6 +25,10 @@ Use the "nil" DataSafe to never store any data (or keep DataSafe empty).
 Use the "File" DataSafe to store data as files. DataSafeConfig is the target directory.
 Use the "MySQL" DataSafe to store data at a MySQL/MariaDB server. DataSafeConfig is the DSN. Use go build -tags="mysql" for building.
 
+"MaxWebSocketMessageSize" in config.json sets the maximum size of a single websocket message in bytes
+(default: 67108864, i.e. 64 MiB). Set it to -1 to allow unlimited message sizes, e.g. when access to the
+server is already restricted by external authentication.
+
 WriterGo! is licenced under Apache-2.0.
 
 ++++++++++++++++++++++++++++++++++++++++++++

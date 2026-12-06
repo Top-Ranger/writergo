@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strconv"
 	"sync"
@@ -24,6 +25,10 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+// maxConnectionsPerWriter bounds how many clients may be attached to a single
+// document at once. It is generous enough for normal collaborative use.
+const maxConnectionsPerWriter = 100
 
 const (
 	commandInitialSend     = "state"
@@ -57,7 +62,7 @@ func (w *writer) Init() error {
 	var err error
 	w.current, err = ds.LoadWriter(w.Key)
 	if err != nil {
-		log.Println(w.Key, "can not read initial state:", err)
+		log.Println(strconv.Quote(w.Key), "can not read initial state:", err)
 	}
 	w.connections = make(map[string]*websocket.Conn)
 	w.ctx, w.cancel = context.WithCancel(context.Background())
@@ -69,6 +74,11 @@ func (w *writer) AddNew(conn *websocket.Conn) error {
 	w.l.Lock()
 	defer w.l.Unlock()
 
+	if len(w.connections) >= maxConnectionsPerWriter {
+		conn.Close()
+		return errors.New("too many connections for this document")
+	}
+
 	key := strconv.Itoa(w.counter)
 	w.counter++
 
@@ -79,7 +89,7 @@ func (w *writer) AddNew(conn *websocket.Conn) error {
 	err := conn.WriteJSON(&c)
 	if err != nil {
 		if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-			log.Println(w.Key, key, "send initial state:", err)
+			log.Println(strconv.Quote(w.Key), key, "send initial state:", err)
 		}
 		return err
 	}
@@ -88,7 +98,7 @@ func (w *writer) AddNew(conn *websocket.Conn) error {
 
 	w.connections[key] = conn
 
-	log.Println(w.Key, "added:", key)
+	log.Println(strconv.Quote(w.Key), "added:", key)
 
 	w.push(command{Comm: commandNumberUser, Data: strconv.Itoa(len(w.connections))}, "")
 
@@ -103,12 +113,12 @@ func (w *writer) Remove(key string) {
 		conn := w.connections[key]
 		if conn != nil {
 			if err := conn.Close(); err != nil {
-				log.Println(w.Key, "close:", err)
+				log.Println(strconv.Quote(w.Key), "close:", err)
 			}
 		}
 		delete(w.connections, key)
 
-		log.Println(w.Key, "removed:", key)
+		log.Println(strconv.Quote(w.Key), "removed:", key)
 
 		w.push(command{Comm: commandNumberUser, Data: strconv.Itoa(len(w.connections))}, "")
 	}()
@@ -140,7 +150,7 @@ func (w *writer) Delete() error {
 
 	w.cancel()
 
-	log.Println(w.Key, "done")
+	log.Println(strconv.Quote(w.Key), "done")
 
 	return err
 }
@@ -154,7 +164,7 @@ func (w *writer) push(data command, sender string) {
 				err := w.connections[k].WriteJSON(&data)
 				if err != nil {
 					if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-						log.Println(w.Key, k, "write command:", err)
+						log.Println(strconv.Quote(w.Key), k, "write command:", err)
 					}
 					w.Remove(k)
 				}
@@ -171,7 +181,7 @@ func writerWorker(conn *websocket.Conn, key string, w *writer) {
 		if err != nil {
 			// Stop on error - something went wrong
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-				log.Println(w.Key, key, "socket error:", err)
+				log.Println(strconv.Quote(w.Key), key, "socket error:", err)
 			}
 			w.Remove(key)
 			return
@@ -188,7 +198,7 @@ func writerWorker(conn *websocket.Conn, key string, w *writer) {
 			w.current = c.Data
 			w.currentL.Unlock()
 		default:
-			log.Println(w.Key, key, "unknown control:", c.Comm)
+			log.Println(strconv.Quote(w.Key), key, "unknown control:", c.Comm)
 		}
 	}
 }
@@ -198,9 +208,9 @@ func (w *writer) backupWorker() {
 	for {
 		select {
 		case <-t.C:
-			log.Println(w.Key, "starting backup")
+			log.Println(strconv.Quote(w.Key), "starting backup")
 			if err := w.saveCurrent(); err != nil {
-				log.Println(w.Key, "can not backup data:", err)
+				log.Println(strconv.Quote(w.Key), "can not backup data:", err)
 			}
 		case <-w.ctx.Done():
 			t.Stop()

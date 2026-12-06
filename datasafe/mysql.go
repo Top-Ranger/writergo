@@ -93,7 +93,7 @@ func (m *MySQL) LoadConfig(data []byte) error {
 	m.dsn = string(data)
 	db, err := sql.Open("mysql", m.dsn)
 	if err != nil {
-		return fmt.Errorf("mysql: can not open '%s': %w", m.dsn, err)
+		return fmt.Errorf("mysql: can not open database: %w", err)
 	}
 	db.SetConnMaxLifetime(time.Minute * 1)
 	db.SetMaxOpenConns(10)
