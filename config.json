@@ -7,5 +7,6 @@
    "GCMinutes": 5,
    "ServerPath": "/",
    "DataSafe": "Nil",
-   "DataSafeConfig": ""
+   "DataSafeConfig": "",
+   "MaxWebSocketMessageSize": 67108864
 }

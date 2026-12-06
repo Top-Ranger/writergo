@@ -33,15 +33,16 @@ import (
 
 // ConfigStruct contains all configuration options for PollGo!
 type ConfigStruct struct {
-	Language       string
-	Address        string
-	PathImpressum  string
-	PathDSGVO      string
-	SyncSeconds    int
-	GCMinutes      int
-	ServerPath     string
-	DataSafe       string
-	DataSafeConfig string
+	Language                string
+	Address                 string
+	PathImpressum           string
+	PathDSGVO               string
+	SyncSeconds             int
+	GCMinutes               int
+	ServerPath              string
+	DataSafe                string
+	DataSafeConfig          string
+	MaxWebSocketMessageSize int64
 }
 
 var config ConfigStruct

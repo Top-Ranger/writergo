@@ -122,6 +122,7 @@ func (f *File) FlushAndClose() {
 }
 
 func (*File) generateKey(key string) string {
+	key = strings.ReplaceAll(key, "/", "﷒")                      // U+FDD2
 	key = strings.ReplaceAll(key, string(os.PathSeparator), "﷒") // U+FDD2
 	key = strings.ReplaceAll(key, ".", "﷓")                      // U+FDD3
 	return key
