@@ -44,9 +44,13 @@ var writerMapLock = new(sync.Mutex)
 var upgrader = websocket.Upgrader{}
 var stopGC = make(chan bool)
 
-// maxWebSocketMessageSize bounds a single websocket message. It is generous
-// so that documents containing embedded (base64) pictures stay possible.
-const maxWebSocketMessageSize = 64 << 20
+// defaultMaxWebSocketMessageSize bounds a single websocket message unless
+// configured otherwise. It is generous so that documents containing embedded
+// (base64) pictures stay possible. A negative configured value disables the
+// limit entirely (e.g. when access is already restricted externally).
+const defaultMaxWebSocketMessageSize = 64 << 20
+
+var wsReadLimit int64
 
 //go:embed template
 var templateFiles embed.FS
@@ -108,6 +112,11 @@ func initialiseServer() error {
 		rw.Header().Set("Referrer-Policy", "no-referrer")
 		http.DefaultServeMux.ServeHTTP(rw, r)
 	})
+
+	wsReadLimit = config.MaxWebSocketMessageSize
+	if wsReadLimit == 0 {
+		wsReadLimit = defaultMaxWebSocketMessageSize
+	}
 
 	// Do setup
 	rootPath = strings.Join([]string{config.ServerPath, "/"}, "")
@@ -250,7 +259,9 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 			log.Println("upgrade:", err)
 			return
 		}
-		conn.SetReadLimit(maxWebSocketMessageSize)
+		if wsReadLimit > 0 {
+			conn.SetReadLimit(wsReadLimit)
+		}
 
 		writerMapLock.Lock()
 		defer writerMapLock.Unlock()
