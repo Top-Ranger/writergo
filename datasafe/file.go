@@ -92,6 +92,20 @@ func (f *File) LoadConfig(data []byte) error {
 		}
 	}
 
+	// Remove temp files left behind by a crash mid-write; pending writes
+	// were never renamed into place, so they are incomplete by definition.
+	entries, err := os.ReadDir(string(data))
+	if err != nil {
+		return fmt.Errorf("can not list path '%s': %w", string(data), err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			if err := os.Remove(filepath.Join(string(data), e.Name())); err != nil {
+				log.Println("file: can not remove stale temp file:", err)
+			}
+		}
+	}
+
 	f.start.Do(func() {
 		f.path = string(data)
 		f.write = make(chan writeRequest, 10)

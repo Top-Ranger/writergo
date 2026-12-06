@@ -50,9 +50,11 @@ var stopGC = make(chan bool, 1)
 // limit entirely (e.g. when access is already restricted externally).
 const defaultMaxWebSocketMessageSize = 64 << 20
 
-// maxWriterKeyLength bounds the document key taken from the URL path so that
-// storage backends (file name limits, DB column size) can not silently fail.
-const maxWriterKeyLength = 128
+// maxWriterKeyLength bounds the document key taken from the URL path. The
+// file datasafe expands some characters to 3 bytes each, so 80 bytes stay
+// below common file name limits (255) while remaining far above the 16
+// characters of a generated key.
+const maxWriterKeyLength = 80
 
 var wsReadLimit int64
 
@@ -176,6 +178,10 @@ func initialiseServer() error {
 		if strings.HasPrefix(path, "css/") {
 			// special case
 			path = strings.TrimPrefix(path, "css/")
+			if cssTemplates.Lookup(path) == nil {
+				rw.WriteHeader(http.StatusNotFound)
+				return
+			}
 			rw.Header().Set("ETag", etag)
 			rw.Header().Set("Cache-Control", "public, max-age=43200")
 			rw.Header().Set("Content-Type", "text/css")
@@ -272,8 +278,6 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 		}
 
 		writerMapLock.Lock()
-		defer writerMapLock.Unlock()
-
 		w := writerMap[key]
 		if w == nil {
 			w = new(writer)
@@ -281,6 +285,7 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 			w.Init()
 			writerMap[key] = w
 		}
+		writerMapLock.Unlock()
 
 		err = w.AddNew(conn)
 		if err != nil {

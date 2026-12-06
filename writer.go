@@ -81,6 +81,11 @@ func (w *writer) AddNew(conn *websocket.Conn) error {
 	w.l.Lock()
 	defer w.l.Unlock()
 
+	if w.ctx.Err() != nil {
+		conn.Close()
+		return errors.New("writer already deleted")
+	}
+
 	if len(w.connections) >= maxConnectionsPerWriter {
 		conn.Close()
 		return errors.New("too many connections for this document")
