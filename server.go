@@ -42,13 +42,19 @@ var rootPath string
 var writerMap = make(map[string]*writer)
 var writerMapLock = new(sync.Mutex)
 var upgrader = websocket.Upgrader{}
-var stopGC = make(chan bool)
+var stopGC = make(chan bool, 1)
 
 // defaultMaxWebSocketMessageSize bounds a single websocket message unless
 // configured otherwise. It is generous so that documents containing embedded
 // (base64) pictures stay possible. A negative configured value disables the
 // limit entirely (e.g. when access is already restricted externally).
 const defaultMaxWebSocketMessageSize = 64 << 20
+
+// maxWriterKeyLength bounds the document key taken from the URL path. The
+// file datasafe expands some characters to 3 bytes each, so 80 bytes stay
+// below common file name limits (255) while remaining far above the 16
+// characters of a generated key.
+const maxWriterKeyLength = 80
 
 var wsReadLimit int64
 
@@ -63,7 +69,6 @@ var impressum []byte
 
 //go:embed static font js css
 var cachedFiles embed.FS
-var etagCompare string
 var cssTemplates *template.Template
 
 var robottxt = []byte(`User-agent: *
@@ -173,6 +178,10 @@ func initialiseServer() error {
 		if strings.HasPrefix(path, "css/") {
 			// special case
 			path = strings.TrimPrefix(path, "css/")
+			if cssTemplates.Lookup(path) == nil {
+				rw.WriteHeader(http.StatusNotFound)
+				return
+			}
 			rw.Header().Set("ETag", etag)
 			rw.Header().Set("Cache-Control", "public, max-age=43200")
 			rw.Header().Set("Content-Type", "text/css")
@@ -250,6 +259,11 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 	key := r.URL.Path
 	key = strings.TrimLeft(key, "/")
 
+	if len(key) > maxWriterKeyLength {
+		http.Error(rw, "document key too long", http.StatusRequestURITooLong)
+		return
+	}
+
 	ws := r.URL.Query().Get("ws")
 
 	if ws != "" {
@@ -264,8 +278,6 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 		}
 
 		writerMapLock.Lock()
-		defer writerMapLock.Unlock()
-
 		w := writerMap[key]
 		if w == nil {
 			w = new(writer)
@@ -273,6 +285,7 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 			w.Init()
 			writerMap[key] = w
 		}
+		writerMapLock.Unlock()
 
 		err = w.AddNew(conn)
 		if err != nil {
@@ -335,6 +348,8 @@ func StopServer() {
 	}
 	stopGC <- true
 
+	writerMapLock.Lock()
+	defer writerMapLock.Unlock()
 	for k := range writerMap {
 		err := writerMap[k].Delete()
 		if err != nil {
@@ -351,8 +366,9 @@ func serverGCWorker() {
 
 	log.Println("gc:", "worker started")
 
+	t := time.NewTicker(time.Duration(config.GCMinutes) * time.Minute)
+	defer t.Stop()
 	for {
-		t := time.NewTicker(time.Duration(config.GCMinutes) * time.Minute)
 		select {
 		case <-stopGC:
 			return

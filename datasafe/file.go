@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"io/ioutil"
 	"log"
 	"os"
 	"path/filepath"
@@ -42,29 +41,35 @@ func init() {
 	}
 }
 
+type writeRequest struct {
+	key  string
+	data string
+	back chan<- error
+}
+
+type readRequest struct {
+	key  string
+	back chan<- string
+}
+
 type File struct {
-	path  string
-	write chan struct{ key, data string }
-	read  chan struct {
-		key  string
-		back chan<- string
-	}
+	path    string
+	write   chan writeRequest
+	read    chan readRequest
 	flushed chan bool
 	start   sync.Once
 	stop    context.CancelFunc
 }
 
 func (f *File) SaveWriter(key, data string) error {
-	go func() { f.write <- struct{ key, data string }{key, data} }()
-	return nil
+	back := make(chan error, 1)
+	f.write <- writeRequest{key: key, data: data, back: back}
+	return <-back
 }
 
 func (f *File) LoadWriter(key string) (string, error) {
 	back := make(chan string, 1)
-	f.read <- struct {
-		key  string
-		back chan<- string
-	}{key, back}
+	f.read <- readRequest{key: key, back: back}
 	return <-back, nil
 }
 
@@ -87,16 +92,24 @@ func (f *File) LoadConfig(data []byte) error {
 		}
 	}
 
+	// Remove temp files left behind by a crash mid-write; pending writes
+	// were never renamed into place, so they are incomplete by definition.
+	entries, err := os.ReadDir(string(data))
+	if err != nil {
+		return fmt.Errorf("can not list path '%s': %w", string(data), err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".tmp-") {
+			if err := os.Remove(filepath.Join(string(data), e.Name())); err != nil {
+				log.Println("file: can not remove stale temp file:", err)
+			}
+		}
+	}
+
 	f.start.Do(func() {
 		f.path = string(data)
-		f.write = make(chan struct {
-			key  string
-			data string
-		}, 10)
-		f.read = make(chan struct {
-			key  string
-			back chan<- string
-		}, 1)
+		f.write = make(chan writeRequest, 10)
+		f.read = make(chan readRequest, 1)
 		f.flushed = make(chan bool, 1)
 		run = true
 		ctx := context.Background()
@@ -121,6 +134,32 @@ func (f *File) FlushAndClose() {
 	f.read = nil
 }
 
+// writeFile stores data atomically: it writes to a temporary file (created
+// with 0600 permissions) and renames it over the target, so a crash can never
+// leave a truncated document behind.
+func (f *File) writeFile(key, data string) error {
+	path := filepath.Join(f.path, key)
+	tmp, err := os.CreateTemp(f.path, ".tmp-*")
+	if err != nil {
+		return fmt.Errorf("file write: can not create temp file: %w", err)
+	}
+	_, werr := tmp.WriteString(data)
+	cerr := tmp.Close()
+	if werr != nil {
+		os.Remove(tmp.Name())
+		return fmt.Errorf("file write: can not write data: %w", werr)
+	}
+	if cerr != nil {
+		os.Remove(tmp.Name())
+		return fmt.Errorf("file write: can not close temp file: %w", cerr)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+		return fmt.Errorf("file write: can not rename to target: %w", err)
+	}
+	return nil
+}
+
 func (*File) generateKey(key string) string {
 	key = strings.ReplaceAll(key, "/", "﷒")                      // U+FDD2
 	key = strings.ReplaceAll(key, string(os.PathSeparator), "﷒") // U+FDD2
@@ -137,20 +176,7 @@ func (f *File) worker(ctx context.Context) {
 		select {
 		case d := <-f.write:
 			d.key = f.generateKey(d.key)
-			func() {
-				path := filepath.Join(f.path, d.key)
-				f, err := os.Create(path)
-				if err != nil {
-					log.Println("file write: can not open file:", err)
-					return
-				}
-				defer f.Close()
-				_, err = f.WriteString(d.data)
-				if err != nil {
-					log.Println("file write: can not write data:", err)
-					return
-				}
-			}()
+			d.back <- f.writeFile(d.key, d.data)
 			if t != nil {
 				if !t.Stop() {
 					<-t.C
@@ -162,7 +188,7 @@ func (f *File) worker(ctx context.Context) {
 			d.key = f.generateKey(d.key)
 			func() {
 				path := filepath.Join(f.path, d.key)
-				b, err := ioutil.ReadFile(path)
+				b, err := os.ReadFile(path)
 				if err != nil {
 					if !errors.Is(err, fs.ErrNotExist) {
 						log.Println("file read: can not read data:", err)
