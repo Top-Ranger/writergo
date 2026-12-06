@@ -42,13 +42,17 @@ var rootPath string
 var writerMap = make(map[string]*writer)
 var writerMapLock = new(sync.Mutex)
 var upgrader = websocket.Upgrader{}
-var stopGC = make(chan bool)
+var stopGC = make(chan bool, 1)
 
 // defaultMaxWebSocketMessageSize bounds a single websocket message unless
 // configured otherwise. It is generous so that documents containing embedded
 // (base64) pictures stay possible. A negative configured value disables the
 // limit entirely (e.g. when access is already restricted externally).
 const defaultMaxWebSocketMessageSize = 64 << 20
+
+// maxWriterKeyLength bounds the document key taken from the URL path so that
+// storage backends (file name limits, DB column size) can not silently fail.
+const maxWriterKeyLength = 128
 
 var wsReadLimit int64
 
@@ -63,7 +67,6 @@ var impressum []byte
 
 //go:embed static font js css
 var cachedFiles embed.FS
-var etagCompare string
 var cssTemplates *template.Template
 
 var robottxt = []byte(`User-agent: *
@@ -250,6 +253,11 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 	key := r.URL.Path
 	key = strings.TrimLeft(key, "/")
 
+	if len(key) > maxWriterKeyLength {
+		http.Error(rw, "document key too long", http.StatusRequestURITooLong)
+		return
+	}
+
 	ws := r.URL.Query().Get("ws")
 
 	if ws != "" {
@@ -335,6 +343,8 @@ func StopServer() {
 	}
 	stopGC <- true
 
+	writerMapLock.Lock()
+	defer writerMapLock.Unlock()
 	for k := range writerMap {
 		err := writerMap[k].Delete()
 		if err != nil {
@@ -351,8 +361,9 @@ func serverGCWorker() {
 
 	log.Println("gc:", "worker started")
 
+	t := time.NewTicker(time.Duration(config.GCMinutes) * time.Minute)
+	defer t.Stop()
 	for {
-		t := time.NewTicker(time.Duration(config.GCMinutes) * time.Minute)
 		select {
 		case <-stopGC:
 			return

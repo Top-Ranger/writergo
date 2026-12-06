@@ -31,6 +31,13 @@ import (
 const maxConnectionsPerWriter = 100
 
 const (
+	writeWait = 10 * time.Second
+	pongWait  = 60 * time.Second
+	// pingPeriod must be shorter than pongWait
+	pingPeriod = 45 * time.Second
+)
+
+const (
 	commandInitialSend     = "state"
 	commandNumberUser      = "number_user"
 	commandSyncStep1       = "sync_step1"
@@ -82,11 +89,16 @@ func (w *writer) AddNew(conn *websocket.Conn) error {
 	key := strconv.Itoa(w.counter)
 	w.counter++
 
+	conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
+
 	w.currentL.Lock()
 	current := w.current
 	w.currentL.Unlock()
 	c := command{Comm: commandInitialSend, Data: current}
-	err := conn.WriteJSON(&c)
+	err := writeCommand(conn, &c)
 	if err != nil {
 		if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
 			log.Println(strconv.Quote(w.Key), key, "send initial state:", err)
@@ -95,6 +107,7 @@ func (w *writer) AddNew(conn *websocket.Conn) error {
 	}
 
 	go writerWorker(conn, key, w)
+	go w.pingWorker(conn, key)
 
 	w.connections[key] = conn
 
@@ -155,13 +168,40 @@ func (w *writer) Delete() error {
 	return err
 }
 
+func writeCommand(conn *websocket.Conn, c *command) error {
+	conn.SetWriteDeadline(time.Now().Add(writeWait))
+	return conn.WriteJSON(c)
+}
+
+// pingWorker keeps the connection alive and reaps clients that silently
+// vanished. Writes are serialized through w.l like all other writes.
+func (w *writer) pingWorker(conn *websocket.Conn, key string) {
+	t := time.NewTicker(pingPeriod)
+	defer t.Stop()
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-t.C:
+			w.l.Lock()
+			conn.SetWriteDeadline(time.Now().Add(writeWait))
+			err := conn.WriteMessage(websocket.PingMessage, nil)
+			w.l.Unlock()
+			if err != nil {
+				w.Remove(key)
+				return
+			}
+		}
+	}
+}
+
 func (w *writer) push(data command, sender string) {
 	go func() {
 		w.l.Lock()
 		defer w.l.Unlock()
 		for k := range w.connections {
 			if k != sender {
-				err := w.connections[k].WriteJSON(&data)
+				err := writeCommand(w.connections[k], &data)
 				if err != nil {
 					if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
 						log.Println(strconv.Quote(w.Key), k, "write command:", err)
@@ -204,7 +244,13 @@ func writerWorker(conn *websocket.Conn, key string, w *writer) {
 }
 
 func (w *writer) backupWorker() {
+	if config.GCMinutes <= 0 {
+		// No periodic backup; the state is still saved on Delete.
+		<-w.ctx.Done()
+		return
+	}
 	t := time.NewTicker(time.Duration(config.GCMinutes) * time.Minute)
+	defer t.Stop()
 	for {
 		select {
 		case <-t.C:
