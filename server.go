@@ -44,6 +44,10 @@ var writerMapLock = new(sync.Mutex)
 var upgrader = websocket.Upgrader{}
 var stopGC = make(chan bool)
 
+// maxWebSocketMessageSize bounds a single websocket message. It is generous
+// so that documents containing embedded (base64) pictures stay possible.
+const maxWebSocketMessageSize = 64 << 20
+
 //go:embed template
 var templateFiles embed.FS
 
@@ -100,6 +104,10 @@ func initialiseServer() error {
 		return nil
 	}
 	server = http.Server{Addr: config.Address}
+	server.Handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Referrer-Policy", "no-referrer")
+		http.DefaultServeMux.ServeHTTP(rw, r)
+	})
 
 	// Do setup
 	rootPath = strings.Join([]string{config.ServerPath, "/"}, "")
@@ -242,6 +250,7 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 			log.Println("upgrade:", err)
 			return
 		}
+		conn.SetReadLimit(maxWebSocketMessageSize)
 
 		writerMapLock.Lock()
 		defer writerMapLock.Unlock()
@@ -256,7 +265,7 @@ func rootHandle(rw http.ResponseWriter, r *http.Request) {
 
 		err = w.AddNew(conn)
 		if err != nil {
-			log.Println(key, "add connection:", err)
+			log.Println(strconv.Quote(key), "add connection:", err)
 		}
 		return
 	}
@@ -318,7 +327,7 @@ func StopServer() {
 	for k := range writerMap {
 		err := writerMap[k].Delete()
 		if err != nil {
-			log.Printf("server: error while deleting %s: %s", k, err.Error())
+			log.Printf("server: error while deleting %q: %s", k, err.Error())
 		}
 	}
 }
@@ -341,10 +350,10 @@ func serverGCWorker() {
 			log.Println("gc:", "begin gc")
 			for k := range writerMap {
 				if writerMap[k].CanBeDeleted() {
-					log.Println("gc:", "removed", k)
+					log.Println("gc:", "removed", strconv.Quote(k))
 					err := writerMap[k].Delete()
 					if err != nil {
-						log.Printf("server: error while deleting %s: %s", k, err.Error())
+						log.Printf("server: error while deleting %q: %s", k, err.Error())
 					}
 					delete(writerMap, k)
 				}
