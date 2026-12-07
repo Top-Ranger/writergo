@@ -20,6 +20,18 @@ function buildExportHtml() {
   return '<!DOCTYPE HTML><html lang="' + document.documentElement.lang + '"><head><meta charset="UTF-8"><style>@font-face{font-family:"Oxygen";src:local("Oxygen Regular"),local("Oxygen-Regular")}html{font-family:"Oxygen",sans-serif;line-height:1.3;hyphens:auto;height:100%;}@media print{html{font-size:11px;-webkit-print-color-adjust:exact;color-adjust:exact;}}ul{list-style-type:disc;}a{color:#06c;}a:visited{color:#06c;}pre{color:whitesmoke;background-color:darkslategrey;padding:1em;}blockquote{border-left:0.5em solid grey;padding-left:1em;margin-left:1em;}</style></head><body>' + html + '</body></html>'
 }
 
+var downloadLink = document.createElement('a');
+
+document.getElementById("downloadDelta").addEventListener("click", function(){
+  var delta = quill.getContents();
+  delta = JSON.stringify(delta);
+  downloadLink.href = window.URL.createObjectURL(new Blob([delta], {type: ' text/plain'}));
+  downloadLink.download = location.pathname.split("/").slice(-1)[0] + ".delta"
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  document.body.removeChild(downloadLink);
+});
+
 var printFrame = null;
 
 document.getElementById("downloadPDF").addEventListener("click", function(){
