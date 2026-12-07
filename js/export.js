@@ -22,6 +22,15 @@ function buildExportHtml() {
 
 var downloadLink = document.createElement('a');
 
+document.getElementById("downloadHTML").addEventListener("click", function(){
+  var html = buildExportHtml();
+  downloadLink.href = window.URL.createObjectURL(new Blob([html], {type: ' text/html'}));
+  downloadLink.download = location.pathname.split("/").slice(-1)[0] + ".html"
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  document.body.removeChild(downloadLink);
+});
+
 document.getElementById("downloadDelta").addEventListener("click", function(){
   var delta = quill.getContents();
   delta = JSON.stringify(delta);

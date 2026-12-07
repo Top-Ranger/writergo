@@ -259,15 +259,6 @@
         }
     }
 
-      document.getElementById("downloadHTML").addEventListener("click", function(){
-        var html = buildExportHtml();
-        downloadLink.href = window.URL.createObjectURL(new Blob([html], {type: ' text/html'}));
-        downloadLink.download = location.pathname.split("/").slice(-1)[0] + ".html"
-        document.body.appendChild(downloadLink);
-        downloadLink.click();
-        document.body.removeChild(downloadLink);
-      });
-
       document.getElementById("uploadDeltaButton").addEventListener("click", function(){
         if(document.getElementById("uploadDelta").files.length === 0) {
           return;
