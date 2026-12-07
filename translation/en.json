@@ -11,6 +11,7 @@
     "OneUser": "Only one user can have writing permissions at a time. If another user asks for writing permissions, the permissions from the current user will be withdrawn.",
     "ButtonActive": "Ask for writing permissions",
     "ButtonDownloadHTML": "Export content (HTML)",
+    "ButtonDownloadPDF": "Export (PDF/print)",
     "ButtonDownloadDelta": "Download content (delta)",
     "ButtonUploadDelta": "Upload and replace editor content (delta)"
 }

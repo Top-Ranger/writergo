@@ -30,6 +30,7 @@ Use the "MySQL" DataSafe to store data at a MySQL/MariaDB server. DataSafeConfig
 server is already restricted by external authentication.
 
 WriterGo! is licenced under Apache-2.0.
+This includes the client-side JavaScript served from js/export.js, which carries an SPDX license header (Apache-2.0) in the file itself.
 
 ++++++++++++++++++++++++++++++++++++++++++++
 Bundeled libraries

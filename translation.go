@@ -39,6 +39,7 @@ type Translation struct {
 	OneUser                                   string
 	ButtonActive                              string
 	ButtonDownloadHTML                        string
+	ButtonDownloadPDF                         string
 	ButtonDownloadDelta                       string
 	ButtonUploadDelta                         string
 }
