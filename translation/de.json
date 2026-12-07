@@ -11,6 +11,7 @@
     "OneUser": "Zu jedem Zeitpunkt kann immer nur ein Benutzer zur Zeit Schreibrechte haben. Werden Schreibrechte von einem Nutzer angefragt, so verliert der andere Benutzer diese.",
     "ButtonActive": "Schreibrechte anfragen",
     "ButtonDownloadHTML": "Inhalt exportieren (HTML)",
+    "ButtonDownloadPDF": "Exportieren (PDF/Druck)",
     "ButtonDownloadDelta": "Inhalt herunterladen (delta)",
     "ButtonUploadDelta": "Inhalt hochladen und Editorinhalt ersetzen (delta)"
 }

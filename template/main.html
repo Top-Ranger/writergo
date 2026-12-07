@@ -38,7 +38,7 @@
       <h1 class="offline">{{.Translation.ConnectionLost}}{{if not .PermanentSave}} {{.Translation.ConnectionLostNotPermanentlySavedBrackets}}{{end}}.</h1>
       <div id="editor"></div>
       <h1 class="offline">{{.Translation.ConnectionLost}}{{if not .PermanentSave}} {{.Translation.ConnectionLostNotPermanentlySavedBrackets}}{{end}}.</h1>
-      <p><button id="downloadHTML">{{.Translation.ButtonDownloadHTML}}</button> <button id="downloadDelta">{{.Translation.ButtonDownloadDelta}}</button></p>
+      <p><button id="downloadHTML">{{.Translation.ButtonDownloadHTML}}</button> <button id="downloadPDF">{{.Translation.ButtonDownloadPDF}}</button> <button id="downloadDelta">{{.Translation.ButtonDownloadDelta}}</button></p>
       <p><input type="file" id="uploadDelta"/> <button id="uploadDeltaButton" disabled>{{.Translation.ButtonUploadDelta}}</button></p>
   </div>
 
@@ -48,6 +48,7 @@
     </div>
   </footer>
 
+  <script src="{{.ServerPath}}/js/export.js"></script>
   <script>
     function b64encode(u8) {
       var s = '';
@@ -257,30 +258,6 @@
           document.getElementById("uploadDeltaButton").removeAttribute("disabled");
         }
     }
-
-      var downloadLink = document.createElement('a');
-
-      document.getElementById("downloadHTML").addEventListener("click", function(){
-        var delta = quill.getContents();
-        var converter = new window.QuillDeltaToHtmlConverter(delta.ops, {});
-        var html = converter.convert();
-        html = '<!DOCTYPE HTML><html lang="{{.Translation.Language}}"><head><meta charset="UTF-8"><style>@font-face{font-family:"Oxygen";src:local("Oxygen Regular"),local("Oxygen-Regular")}html{font-family:"Oxygen",sans-serif;line-height:1.3;hyphens:auto;height:100%;}@media print{html{font-size:11px;-webkit-print-color-adjust:exact;color-adjust:exact;}}ul{list-style-type:disc;}a{color:#06c;}a:visited{color:#06c;}pre{color:whitesmoke;background-color:darkslategrey;padding:1em;}blockquote{border-left:0.5em solid grey;padding-left:1em;margin-left:1em;}</style></head><body>' + html + '</body></html>'
-        downloadLink.href = window.URL.createObjectURL(new Blob([html], {type: ' text/html'}));
-        downloadLink.download = location.pathname.split("/").slice(-1)[0] + ".html"
-        document.body.appendChild(downloadLink);
-        downloadLink.click();
-        document.body.removeChild(downloadLink);
-      });
-
-      document.getElementById("downloadDelta").addEventListener("click", function(){
-        var delta = quill.getContents();
-        delta = JSON.stringify(delta);
-        downloadLink.href = window.URL.createObjectURL(new Blob([delta], {type: ' text/plain'}));
-        downloadLink.download = location.pathname.split("/").slice(-1)[0] + ".delta"
-        document.body.appendChild(downloadLink);
-        downloadLink.click();
-        document.body.removeChild(downloadLink);
-      });
 
       document.getElementById("uploadDeltaButton").addEventListener("click", function(){
         if(document.getElementById("uploadDelta").files.length === 0) {
