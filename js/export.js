@@ -17,7 +17,7 @@ function buildExportHtml() {
   var delta = quill.getContents();
   var converter = new window.QuillDeltaToHtmlConverter(delta.ops, {});
   var html = converter.convert();
-  return '<!DOCTYPE HTML><html lang="' + document.documentElement.lang + '"><head><meta charset="UTF-8"><style>@font-face{font-family:"Oxygen";src:local("Oxygen Regular"),local("Oxygen-Regular")}html{font-family:"Oxygen",sans-serif;line-height:1.3;hyphens:auto;height:100%;}@media print{html{font-size:11px;-webkit-print-color-adjust:exact;color-adjust:exact;}}ul{list-style-type:disc;}a{color:#06c;}a:visited{color:#06c;}pre{color:whitesmoke;background-color:darkslategrey;padding:1em;}blockquote{border-left:0.5em solid grey;padding-left:1em;margin-left:1em;}</style></head><body>' + html + '</body></html>'
+  return '<!DOCTYPE HTML><html lang="' + document.documentElement.lang + '"><head><meta charset="UTF-8"><style>@font-face{font-family:"Oxygen";src:local("Oxygen Regular"),local("Oxygen-Regular")}html{font-family:"Oxygen",sans-serif;line-height:1.3;hyphens:auto;height:100%;}@media print{html{font-size:11px;-webkit-print-color-adjust:exact;color-adjust:exact;}}ul{list-style-type:disc;}a{color:#06c;}a:visited{color:#06c;}pre{color:whitesmoke;background-color:darkslategrey;padding:1em;}blockquote{border-left:0.5em solid grey;padding-left:1em;margin-left:1em;}img{max-width:100%;height:auto;}</style></head><body>' + html + '</body></html>'
 }
 
 var downloadLink = document.createElement('a');
